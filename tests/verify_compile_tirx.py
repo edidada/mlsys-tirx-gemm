@@ -34,31 +34,35 @@ def main():
             kernel = fn(M, N, K)
             with target:
                 mod = tvm.IRModule({"main": kernel})
-                # Run TIRX lowering up to CUDA source generation (no nvcc/GPU required if cuda_src only,
-                # or full tvm.compile if nvcc/tirx supports target without GPU)
-                try:
-                    lib = tvm.compile(mod, target=target, tir_pipeline="tirx")
-                    src = lib.mod.imports[0].inspect_source()
-                    compile_mode = "tvm.compile(tir_pipeline='tirx')"
-                except Exception as e_compile:
-                    # Fallback: run TIRX pipeline + build_cuda source inspection if nvcc/cuda runtime absent on CPU runner
-                    pipe = tvm.tir.get_tir_pipeline("tirx")
-                    lowered = pipe(mod)
-                    src = str(lowered)
-                    compile_mode = f"tir_pipeline_ir_only (compile_err={type(e_compile).__name__}: {e_compile})"
+                lib = tvm.compile(mod, target=target, tir_pipeline="tirx")
+                imports = getattr(lib, "imports", None)
+                if not imports and hasattr(lib, "mod"):
+                    imports = getattr(lib.mod, "imports", None)
+                if imports:
+                    src = imports[0].inspect_source()
+                    ptx = imports[0].inspect_source("ptx") if hasattr(imports[0], "inspect_source") else ""
+                else:
+                    src = str(lib)
+                    ptx = ""
+                compile_mode = "tvm.compile(target='cuda -arch=sm_100a', tir_pipeline='tirx')"
             out_path = f"results/cuda_src/step{step:02d}.cu"
             with open(out_path, "w", encoding="utf-8") as f:
                 f.write(src)
+            if ptx:
+                with open(f"results/cuda_src/step{step:02d}.ptx", "w", encoding="utf-8") as f:
+                    f.write(ptx)
+            combined = src + "\n" + ptx
             info.update({
                 "status": "ok",
                 "compile_mode": compile_mode,
                 "src_bytes": len(src),
-                "has_tcgen05_alloc": "tcgen05" in src,
-                "has_mbarrier": "mbarrier" in src,
-                "has_tma": ("bulk_tensor" in src or "tma" in src.lower()),
-                "has_cluster": ("cluster" in src.lower()),
+                "ptx_bytes": len(ptx),
+                "has_tcgen05": "tcgen05" in combined,
+                "has_mbarrier": "mbarrier" in combined,
+                "has_tma": ("bulk_tensor" in combined or "tma" in combined.lower() or "tensormap" in combined.lower()),
+                "has_cluster": ("cluster" in combined.lower()),
             })
-            print(f"[STEP {step:02d}] OK ({compile_mode}, {len(src)} bytes)")
+            print(f"[STEP {step:02d}] OK ({compile_mode}, cu={len(src)}B, ptx={len(ptx)}B)")
         except Exception as e:
             tb = traceback.format_exc()
             info.update({"status": "error", "error": str(e), "traceback": tb})
