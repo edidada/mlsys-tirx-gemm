@@ -32,9 +32,10 @@ def main():
         info = {"shape": [M, N, K], "status": "unknown"}
         try:
             kernel = fn(M, N, K)
-            with target:
+            step_target = tvm.target.Target("cuda -arch=sm_100a")
+            with step_target:
                 mod = tvm.IRModule({"main": kernel})
-                lib = tvm.compile(mod, target=target, tir_pipeline="tirx")
+                lib = tvm.compile(mod, target=step_target, tir_pipeline="tirx")
                 imports = getattr(lib, "imports", None)
                 if not imports and hasattr(lib, "mod"):
                     imports = getattr(lib.mod, "imports", None)

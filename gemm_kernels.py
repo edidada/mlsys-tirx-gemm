@@ -389,13 +389,12 @@ def hgemm_v4(M, N, K):
             Dreg_32b = Tx.alloc_local((BLK_N,), acc_type)
             Dreg_16b = Tx.alloc_local((BLK_N,), d_type)
             Dreg_wg = Dreg_32b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
-            Dreg_16b_wg = Dreg_16b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
             with Tx.warpgroup():
                 Tx.copy(Dreg_wg[:, :], tmem[:, 0:BLK_N])
             with Tx.thread():
                 Tx.cast(Dreg_16b[:], Dreg_32b[:])
-            with Tx.warpgroup():
-                Tx.copy(Dsmem[:, :], Dreg_16b_wg[:, :])
+                row = Tx.meta_var(warp_id * 32 + lane_id)
+                Tx.copy(Dsmem[row, :], Dreg_16b[:])
             Tx.ptx.fence.proxy_async("shared::cta")
             Tx.cuda.cta_sync()
             if warp_id == 0:
@@ -516,13 +515,12 @@ def hgemm_v5(M, N, K):
             Dreg_32b = Tx.alloc_local((BLK_N,), acc_type)
             Dreg_16b = Tx.alloc_local((BLK_N,), d_type)
             Dreg_wg = Dreg_32b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
-            Dreg_16b_wg = Dreg_16b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
             with Tx.warpgroup():
                 Tx.copy(Dreg_wg[:, :], tmem[:, 0:BLK_N])
             with Tx.thread():
                 Tx.cast(Dreg_16b[:], Dreg_32b[:])
-            with Tx.warpgroup():
-                Tx.copy(Dsmem[:, :], Dreg_16b_wg[:, :])
+                row = Tx.meta_var(warp_id * 32 + lane_id)
+                Tx.copy(Dsmem[row, :], Dreg_16b[:])
             Tx.ptx.fence.proxy_async("shared::cta")
             Tx.cuda.cta_sync()
             if warp_id == 0:
@@ -606,7 +604,6 @@ def hgemm_v6(M, N, K):
             Dreg_32b = Tx.alloc_local((BLK_N,), acc_type)
             Dreg_16b = Tx.alloc_local((BLK_N,), d_type)
             Dreg_wg = Dreg_32b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
-            Dreg_16b_wg = Dreg_16b.view(128, BLK_N, layout=TileLayout(S[(128, BLK_N) : (1@axis_tid_in_wg, 1)]))
 
             tile_scheduler = ClusterPersistentScheduler2D(
                 "ts", num_m_tiles=M // BLK_M, num_n_tiles=N // BLK_N,
@@ -654,8 +651,8 @@ def hgemm_v6(M, N, K):
                     Tx.copy(Dreg_wg[:, :], tmem[:, 0:BLK_N])
                 with Tx.thread():
                     Tx.cast(Dreg_16b[:], Dreg_32b[:])
-                with Tx.warpgroup():
-                    Tx.copy(Dsmem[:, :], Dreg_16b_wg[:, :])
+                    row = Tx.meta_var(warp_id * 32 + lane_id)
+                    Tx.copy(Dsmem[row, :], Dreg_16b[:])
                 Tx.ptx.fence.proxy_async("shared::cta")
                 Tx.cuda.cta_sync()
                 if warp_id == 0:
@@ -793,7 +790,6 @@ def _hgemm_warp_spec_single_cta(M, N, K, PIPE_DEPTH):
                 Dreg_32b = Tx.alloc_local((TMEM_LD_N,), acc_type)
                 Dreg_16b = Tx.alloc_local((EPI_N,), d_type)
                 Dreg_32b_wg = Dreg_32b.view(128, TMEM_LD_N, layout=TileLayout(S[(128, TMEM_LD_N) : (1@axis_tid_in_wg, 1)]))
-                Dreg_16b_wg = Dreg_16b.view(128, EPI_N, layout=TileLayout(S[(128, EPI_N) : (1@axis_tid_in_wg, 1)]))
                 while tile_scheduler.valid():
                     m_st = Tx.meta_var(tile_scheduler.m_idx * BLK_M)
                     n_st = Tx.meta_var(tile_scheduler.n_idx * BLK_N)
@@ -809,8 +805,9 @@ def _hgemm_warp_spec_single_cta(M, N, K, PIPE_DEPTH):
                                 Tx.copy(Dreg_32b_wg[:, :], tmem[:, epi_col + sub_col : epi_col + sub_col + TMEM_LD_N])
                             with Tx.thread():
                                 Tx.cast(Dreg_16b[sub_col : sub_col + TMEM_LD_N], Dreg_32b[:])
-                        with Tx.warpgroup():
-                            Tx.copy(Dsmem[:, :], Dreg_16b_wg[:, :])
+                        with Tx.thread():
+                            row = Tx.meta_var(warp_id * 32 + lane_id)
+                            Tx.copy(Dsmem[row, :], Dreg_16b[:])
                         Tx.ptx.fence.proxy_async("shared::cta")
                         Tx.cuda.warpgroup_sync(10)
                         if warp_id == 0:
@@ -968,7 +965,6 @@ def hgemm_v9(M, N, K):
                 Dreg_32b = Tx.alloc_local((TMEM_LD_N,), acc_type)
                 Dreg_16b = Tx.alloc_local((EPI_N,), d_type)
                 Dreg_32b_wg = Dreg_32b.view(128, TMEM_LD_N, layout=TileLayout(S[(128, TMEM_LD_N) : (1@axis_tid_in_wg, 1)]))
-                Dreg_16b_wg = Dreg_16b.view(128, EPI_N, layout=TileLayout(S[(128, EPI_N) : (1@axis_tid_in_wg, 1)]))
                 while tile_scheduler.valid():
                     m_st = Tx.meta_var(tile_scheduler.m_idx * MMA_M + cbx * BLK_M)
                     n_st = Tx.meta_var(tile_scheduler.n_idx * MMA_N)
@@ -984,8 +980,9 @@ def hgemm_v9(M, N, K):
                                 Tx.copy(Dreg_32b_wg[:, :], tmem[:, epi_col + sub_col : epi_col + sub_col + TMEM_LD_N])
                             with Tx.thread():
                                 Tx.cast(Dreg_16b[sub_col : sub_col + TMEM_LD_N], Dreg_32b[:])
-                        with Tx.warpgroup():
-                            Tx.copy(Dsmem[:, :], Dreg_16b_wg[:, :])
+                        with Tx.thread():
+                            row = Tx.meta_var(warp_id * 32 + lane_id)
+                            Tx.copy(Dsmem[row, :], Dreg_16b[:])
                         Tx.ptx.fence.proxy_async("shared::cta")
                         Tx.cuda.warpgroup_sync(10)
                         if warp_id == 0:
@@ -1140,7 +1137,6 @@ def hgemm_v10(M, N, K):
                 Dreg_32b = Tx.alloc_local((TMEM_LD_N,), acc_type)
                 Dreg_16b = Tx.alloc_local((EPI_N,), d_type)
                 Dreg_32b_wg = Dreg_32b.view(128, TMEM_LD_N, layout=TileLayout(S[(128, TMEM_LD_N) : (1@axis_tid_in_wg, 1)]))
-                Dreg_16b_wg = Dreg_16b.view(128, EPI_N, layout=TileLayout(S[(128, EPI_N) : (1@axis_tid_in_wg, 1)]))
                 tmem_col_st = Tx.meta_var(wg_id * MMA_N)
                 while tile_scheduler.valid():
                     m_st = Tx.meta_var((tile_scheduler.m_idx * NUM_CONSUMER + wg_id) * MMA_M + cbx * BLK_M)
@@ -1160,8 +1156,9 @@ def hgemm_v10(M, N, K):
                                 )
                             with Tx.thread():
                                 Tx.cast(Dreg_16b[sub_col : sub_col + TMEM_LD_N], Dreg_32b[:])
-                        with Tx.warpgroup():
-                            Tx.copy(Dsmem[wg_id, :, :], Dreg_16b_wg[:, :])
+                        with Tx.thread():
+                            row = Tx.meta_var(warp_id * 32 + lane_id)
+                            Tx.copy(Dsmem[wg_id, row, :], Dreg_16b[:])
                         Tx.ptx.fence.proxy_async("shared::cta")
                         Tx.cuda.warpgroup_sync(wg_id + 10)
                         if warp_id == 0:
