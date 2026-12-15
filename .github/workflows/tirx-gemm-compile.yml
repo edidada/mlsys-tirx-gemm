@@ -8,36 +8,37 @@ permissions:
 jobs:
   verify-tirx-compile:
     runs-on: ubuntu-24.04
-    container:
-      image: nvidia/cuda:13.0.0-devel-ubuntu22.04
     timeout-minutes: 25
     steps:
-      - name: Install Python 3.12, git, and libx11
-        run: |
-          apt-get update -qq
-          apt-get install -y --no-install-recommends software-properties-common git curl ca-certificates libx11-6
-          add-apt-repository -y ppa:deadsnakes/ppa
-          apt-get update -qq
-          apt-get install -y --no-install-recommends python3.12 python3.12-venv python3.12-dev
-          curl -sS https://bootstrap.pypa.io/get-pip.py | python3.12
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Install mlc-ai-tirx-cu130 and dependencies
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CUDA 13 runtime + nvcc wheels and mlc-ai-tirx-cu130
         run: |
-          python3.12 -m pip install --pre -U -f https://mlc.ai/wheels "mlc-ai-tirx-cu130==0.0.1b2"
-          python3.12 -m pip install --force-reinstall "apache-tvm-ffi==0.1.9"
-          python3.12 -m pip install numpy pytest
+          python -m pip install --upgrade pip
+          pip install nvidia-cuda-runtime-cu13 nvidia-cuda-nvcc-cu13 nvidia-cuda-nvrtc-cu13
+          python -m pip install --pre -U -f https://mlc.ai/wheels "mlc-ai-tirx-cu130==0.0.1b2"
+          python -m pip install --force-reinstall "apache-tvm-ffi==0.1.9"
+          pip install numpy pytest
       - name: Verify original tests untouched
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code origin/main -- tests/conftest.py tests/test_step01.py tests/test_step02.py tests/test_step03.py tests/test_step04.py tests/test_step05.py tests/test_step06.py tests/test_step07.py tests/test_step08.py tests/test_step09.py tests/test_step10.py
-      - name: Compile and inspect TIRX lowering + nvcc SM100a compilation for all 10 GEMM steps
+      - name: Compile and inspect TIRX lowering + SM100a compilation for all 10 GEMM steps
         run: |
           set -euo pipefail
           mkdir -p results
-          nvcc --version | tee results/nvcc-version.txt
-          python3.12 tests/verify_compile_tirx.py 2>&1 | tee results/compile.log
+          CUDA_LIB_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/lib')))))")
+          CUDA_BIN_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/bin')))))")
+          CUDA_INC_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/include')))))")
+          export LD_LIBRARY_PATH="${CUDA_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
+          export PATH="${CUDA_BIN_DIRS}:${PATH}"
+          export CPATH="${CUDA_INC_DIRS}:${CPATH:-}"
+          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          nvcc --version | tee results/nvcc-version.txt || true
+          python tests/verify_compile_tirx.py 2>&1 | tee results/compile.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
