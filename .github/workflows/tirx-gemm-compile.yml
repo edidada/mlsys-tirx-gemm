@@ -23,6 +23,8 @@ jobs:
           python -m pip install --pre -U -f https://mlc.ai/wheels "mlc-ai-tirx-cu130==0.0.1b2"
           python -m pip install --force-reinstall "apache-tvm-ffi==0.1.9"
           pip install numpy pytest
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcuda1-535 || sudo apt-get install -y --no-install-recommends libnvidia-compute-550 || true
       - name: Verify original tests untouched
         run: |
           git diff --exit-code origin/main -- tests/conftest.py tests/test_step01.py tests/test_step02.py tests/test_step03.py tests/test_step04.py tests/test_step05.py tests/test_step06.py tests/test_step07.py tests/test_step08.py tests/test_step09.py tests/test_step10.py
@@ -30,12 +32,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p results
-          CUDA_LIB_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/lib')))))")
+          CUDA_LIB_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/lib') + glob.glob(s + '/nvidia/*/lib/stubs')))))")
           CUDA_BIN_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/bin')))))")
           CUDA_INC_DIRS=$(python -c "import glob, site; print(':'.join(sorted(set(p for s in site.getsitepackages() for p in glob.glob(s + '/nvidia/*/include')))))")
+          CUDA_HOME=$(python -c "import glob, site; dirs=glob.glob(site.getsitepackages()[0] + '/nvidia/cu13'); print(dirs[0] if dirs else '')")
+          export CUDA_HOME
           export LD_LIBRARY_PATH="${CUDA_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
           export PATH="${CUDA_BIN_DIRS}:${PATH}"
           export CPATH="${CUDA_INC_DIRS}:${CPATH:-}"
+          echo "CUDA_HOME=$CUDA_HOME"
           echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
           nvcc --version | tee results/nvcc-version.txt || true
           python tests/verify_compile_tirx.py 2>&1 | tee results/compile.log
